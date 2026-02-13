@@ -1,0 +1,114 @@
+import base64
+import io
+from openai import OpenAI
+from PIL import Image, ImageDraw, ImageFont
+import gradio as gr
+
+# ---------------- CONFIG ----------------
+API_KEY = "API KEY"   # replace this
+FONT_PATH = "C:/Windows/Fonts/seguiemj.ttf"  # adjust for your system
+FONT_SIZE = 42
+LINE_SPACING = 10
+MARGIN = 20
+# ----------------------------------------
+
+client = OpenAI(api_key=API_KEY)
+
+# ---------- Helper Functions ------------
+def encode_image(image):
+    buffered = io.BytesIO()
+    image.save(buffered, format="JPEG")
+    return base64.b64encode(buffered.getvalue()).decode("utf-8")
+
+def generate_meme_caption(image):
+    """
+    Generate a short, funny meme-style caption for an image.
+    """
+    base64_image = encode_image(image)
+    prompt = (
+        "You are a meme caption generator. Look at the image and write a single funny, "
+        "relatable caption like those seen on memes. Keep it short and witty (max 15 words). "
+        "Use humor, sarcasm, or internet-style exaggeration. You can use emojis or lowercase for comedic effect. "
+        "Don’t describe the image literally — make a joke that matches its vibe."
+    )
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}}
+            ]}
+        ]
+    )
+    return response.choices[0].message.content.strip()
+
+def wrap_text(draw, text, font, max_width):
+    words = text.split()
+    lines = []
+    for word in words:
+        if not lines:
+            lines.append(word)
+        else:
+            test_line = lines[-1] + " " + word
+            bbox = draw.textbbox((0,0), test_line, font=font)
+            if bbox[2] > max_width:
+                lines.append(word)
+            else:
+                lines[-1] = test_line
+    return lines
+
+def add_caption_below(image, caption):
+    img = image.convert("RGB")
+    draw = ImageDraw.Draw(img)
+
+    try:
+        font = ImageFont.truetype(FONT_PATH, FONT_SIZE)
+    except:
+        font = ImageFont.load_default()
+
+    max_text_width = img.width - 2*MARGIN
+    lines = wrap_text(draw, caption, font, max_text_width)
+
+    bbox = draw.textbbox((0,0), "A", font=font)
+    line_height = bbox[3] - bbox[1]
+    total_text_height = line_height * len(lines) + LINE_SPACING * (len(lines)-1) + MARGIN
+
+    new_img = Image.new("RGB", (img.width, img.height + total_text_height), "white")
+    new_img.paste(img, (0,0))
+    draw = ImageDraw.Draw(new_img)
+
+    y_text = img.height + MARGIN // 2
+    for line in lines:
+        bbox = draw.textbbox((0,0), line, font=font)
+        text_width = bbox[2] - bbox[0]
+        x_text = (img.width - text_width) / 2
+        draw.text((x_text, y_text), line, font=font, fill="black")
+        y_text += line_height + LINE_SPACING
+
+    return new_img
+
+# --------- Gradio Interface Logic ---------
+def make_meme(image):
+    if image is None:
+        return None, "Please upload an image first."
+    caption = generate_meme_caption(image)
+    meme = add_caption_below(image, caption)
+    return meme, caption
+
+# --------------- GRADIO UI ----------------
+app = gr.Interface(
+    fn=make_meme,
+    inputs=gr.Image(type="pil", label="Upload an image"),
+    outputs=[
+        gr.Image(type="pil", label="Generated Meme"),
+        gr.Textbox(label="Funny Caption")
+    ],
+    title="😂 Meme Caption Generator",
+    description="Upload any image and let AI turn it into a meme-worthy caption!",
+    theme="soft",
+    allow_flagging="never",
+    examples=[],
+)
+
+if __name__ == "__main__":
+    app.launch()
